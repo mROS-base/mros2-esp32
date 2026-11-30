@@ -1,3 +1,4 @@
 [submodule "mros2"]
 	path = mros2
-	url = https://github.com/mROS-base/mros2.git
+	url = https://github.com/WANG-Pei777/mros2.git
+	branch = qos

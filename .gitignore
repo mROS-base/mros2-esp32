@@ -1,11 +1,107 @@
+# Build artifacts
 build/
-sdkconfig
-*.old
-*.lock
-.env
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
 
-# The templates of pub/sub functions
-## This file will be automatically generated/modified
-## during the build step. So you do not have to care
-## about this file.
+# ESP-IDF specific
+sdkconfig
+sdkconfig.old
+dependencies.lock
+managed_components/
+workspace/qos_eval/build*/
+workspace/seven_qos_compatibility/build*/
+
+# Analysis reports
+build/analysis_reports/
+build/performance_results/
+build/stability_results/
+build/docs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Results and logs
+results/
+*.log
+
+# Secrets and local config
+platform/wifi/wifi_secrets.h
+platform/rtps/config_local.h
+
+# Archive (moved files)
+archive/
+
+# Documentation builds
+docs/**/*.html
+docs/**/*.pdf
+# ...but camera-ready figure PDFs are deliverables (source pcaps are local-only)
+!docs/figures/*.pdf
+*.pptx
+*.ppt
+*.pptm
+*.inspect.ndjson
+*.opju
+*.xlsx
+*.zip
+*.tar
+*.tgz
+*.pcap
+*.pcapng
+
+# Local experiment workspaces and generated release bundles
+/mROS2-QoS-p4-run/
+/outputs/
+/PROJECT_MEMORY.md
+/upstream_bench/mros2-esp32/
+/microros_bench/agent_toolchain/
+/microros_bench/micro_ros_espidf_component/
+/microros_bench/telemetry_compare/build*/
+/microros_bench/telemetry_compare/sdkconfig
+/microros_bench/telemetry_compare/dependencies.lock
+/microros_bench/telemetry_compare/sdkconfig.defaults.local
+
+# Local presentation directories
+/archive/presentation/
+/docs/presentation/
+
+# OS specific
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+*~
+
+# Coverage
+*.gcda
+*.gcno
+*.gcov
+coverage/
+htmlcov/
+
+
+# colcon build products (echo_cpp host tool)
+tools/echo_cpp/build/
+tools/echo_cpp/install/
+tools/echo_cpp/log/
+
+# Generated at build time from application code
 platform/templates.hpp

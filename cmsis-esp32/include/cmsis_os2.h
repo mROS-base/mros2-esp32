@@ -1,5 +1,5 @@
 /* --------------------------------------------------------------------------
- * Portions Copyright 息 2017 STMicroelectronics International N.V. All rights reserved.
+ * Portions Copyright (c) 2017 STMicroelectronics International N.V. All rights reserved.
  * Portions Copyright (c) 2013-2017 ARM Limited. All rights reserved.
  * --------------------------------------------------------------------------
  *
