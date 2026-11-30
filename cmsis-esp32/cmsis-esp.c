@@ -5,7 +5,11 @@
 
 osStatus_t osDelay(uint32_t ticks)
 {
-  vTaskDelay(ticks / portTICK_PERIOD_MS);
+  TickType_t delay_ticks = pdMS_TO_TICKS(ticks);
+  if (ticks > 0 && delay_ticks == 0) {
+    delay_ticks = 1;
+  }
+  vTaskDelay(delay_ticks);
   return osOK;
 }
 
