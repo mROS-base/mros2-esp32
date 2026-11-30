@@ -36,7 +36,7 @@
 #define MROS2_RTPS_ACKNACK_SEQUENCE_RESPONSE_BUDGET 4
 #endif
 #ifndef MROS2_QOS_RESOURCE_MAX_SAMPLES
-#define MROS2_QOS_RESOURCE_MAX_SAMPLES 30
+#define MROS2_QOS_RESOURCE_MAX_SAMPLES MROS2_RTPS_HISTORY_CAPACITY
 #endif
 #ifndef MROS2_QOS_RESOURCE_MAX_BYTES
 #define MROS2_QOS_RESOURCE_MAX_BYTES 12288
@@ -46,8 +46,8 @@ static_assert(MROS2_QOS_HISTORY_DEPTH > 0,
               "MROS2_QOS_HISTORY_DEPTH must be positive");
 static_assert(MROS2_QOS_HISTORY_DEPTH <= MROS2_RTPS_HISTORY_CAPACITY,
               "Runtime history depth exceeds RTPS history capacity");
-static_assert(MROS2_QOS_RESOURCE_MAX_SAMPLES >= MROS2_RTPS_HISTORY_CAPACITY,
-              "Sample resource limit must not bind RTPS history capacity");
+static_assert(MROS2_QOS_RESOURCE_MAX_SAMPLES <= MROS2_RTPS_HISTORY_CAPACITY,
+              "Sample resource limit must not exceed RTPS history capacity");
 static_assert(MROS2_RTPS_ACKNACK_SEQUENCE_RESPONSE_BUDGET > 0 &&
                   MROS2_RTPS_ACKNACK_SEQUENCE_RESPONSE_BUDGET <= 32,
               "ACKNACK sequence-response budget must be in 1..32");
