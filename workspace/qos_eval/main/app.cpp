@@ -393,6 +393,10 @@ extern "C" void app_main(void)
 
   mros2::QoSProfile sub_qos = pub_qos;
   sub_qos.reliability = kExperimentReliability;
+  // Resource Limits apply to the publisher's history only: subscriptions
+  // reject them, because a Reader keeps no history to enforce them on.
+  sub_qos.max_samples = 0;
+  sub_qos.max_bytes = 0;
   // Frozen validation QoS: finite deadline/lifespan on the reply subscription
   // are paper evidence (visible in `ros2 topic info --verbose`). Hosts must
   // OFFER a compatible deadline (<= the requested one on the wire) instead of
