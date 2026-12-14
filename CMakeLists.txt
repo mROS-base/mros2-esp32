@@ -44,6 +44,10 @@ idf_component_register(
         INCLUDE_DIRS ${INCS}
         REQUIRES nvs_flash esp_wifi)
 
+# mros2 and embeddedRTPS need C++17. ESP-IDF v5.1 compiles gnu++2b by
+# default, so this adds no flag there; mros2.h stops a build below C++17.
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
+
 # Generate platform/templates.hpp from mros2 application code
 ## You can add dir(s) in `--indir` if you have several dirs 
 ## that contain application code files
