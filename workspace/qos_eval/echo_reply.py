@@ -15,6 +15,7 @@ from rclpy.qos import (
     ReliabilityPolicy,
     DurabilityPolicy,
     HistoryPolicy,
+    LivelinessPolicy,
 )
 from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import String
@@ -57,6 +58,10 @@ class EchoReplyNode(Node):
             durability=DurabilityPolicy.VOLATILE,
             deadline=Duration(seconds=0, nanoseconds=23_283_064),
             lifespan=Duration(seconds=2),
+            # The board's reply reader requests an AUTOMATIC lease of 3000 ms.
+            # A writer that offers no lease (infinite) does not match it.
+            liveliness=LivelinessPolicy.AUTOMATIC,
+            liveliness_lease_duration=Duration(seconds=1),
         )
         self.pub = self.create_publisher(String, '/qos_eval_reply', pub_qos)
 
