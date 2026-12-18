@@ -24,9 +24,12 @@ static int s_retry_num = 0;
 static TickType_t s_initial_connect_started_at = 0;
 /* Set once the first IP is obtained; from then on, reconnect forever. */
 static bool s_connected_once = false;
+/* Set by wifi_init_sta() when the initial connection times out. A late
+ * GOT_IP event must not turn that failure into a success. */
+static volatile bool s_startup_failed = false;
 
 /* keep IP address obtained in event_handler */
-static uint32_t mros2_ip_addr;
+static volatile uint32_t mros2_ip_addr;
 
 static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data)
@@ -97,12 +100,26 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         ESP_LOGI(TAG, "got ip:" IPSTR, IP2STR(&event->ip_info.ip));
+        if (s_startup_failed)
+        {
+            return;
+        }
         s_retry_num = 0;
+        if (s_connected_once)
+        {
+            /* RTPS copies the address once at startup and builds its locators
+             * from it, so reconnection assumes DHCP gives back the same
+             * address. A different one needs a restart of the node. */
+            if (event->ip_info.ip.addr != mros2_ip_addr)
+            {
+                ESP_LOGW(TAG, "IP address changed after reconnect; RTPS still uses the old one, restart the node");
+            }
+            return;
+        }
+        /* Store the address before WIFI_CONNECTED_BIT wakes the waiting task. */
+        mros2_ip_addr = event->ip_info.ip.addr;
         s_connected_once = true;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
-        
-        /* keep IP address obtained in event_handler */
-        mros2_ip_addr = event->ip_info.ip.addr;
     }
 }
 
@@ -153,25 +170,35 @@ void wifi_init_sta(void)
              MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS);
     ESP_LOGI(TAG, "wifi_init_sta finished.");
 
-    /* Wait until the connection is established or the startup timeout expires. */
+    /* Wait until an IP address is obtained or the startup timeout expires.
+     * The timeout also covers the DHCP wait, so an association without a
+     * DHCP reply still ends as a failure. */
     EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
                                            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
                                            pdFALSE,
                                            pdFALSE,
-                                           portMAX_DELAY);
+                                           pdMS_TO_TICKS(MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS));
 
     /* xEventGroupWaitBits() returns the event bits that completed the wait. */
     if (bits & WIFI_CONNECTED_BIT)
     {
         ESP_LOGI(TAG, "connected to ap SSID:%s", ESP_WIFI_SSID);
+        return;
     }
-    else if (bits & WIFI_FAIL_BIT)
+
+    /* Fail closed: stop Wi-Fi so a late connection cannot continue startup,
+     * and report no address so mros2_platform_network_connect() fails. */
+    s_startup_failed = true;
+    esp_wifi_stop();
+    mros2_ip_addr = 0;
+    if (bits & WIFI_FAIL_BIT)
     {
-        ESP_LOGI(TAG, "Failed to connect to SSID:%s", ESP_WIFI_SSID);
+        ESP_LOGE(TAG, "Failed to connect to SSID:%s", ESP_WIFI_SSID);
     }
     else
     {
-        ESP_LOGE(TAG, "UNEXPECTED EVENT");
+        ESP_LOGE(TAG, "no IP address within %d ms (SSID:%s)",
+                 MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS, ESP_WIFI_SSID);
     }
 }
 
@@ -191,5 +218,5 @@ void init_wifi(void)
 
 uint32_t get_mros2_ip_addr(void)
 {
-    return mros2_ip_addr;
+    return s_startup_failed ? 0 : mros2_ip_addr;
 }
