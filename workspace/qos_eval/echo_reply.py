@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """ROS 2 echo reply node for step7 QoS latency measurement.
 
-Subscribes to /qos_eval, extracts timestamp, replies to
-/qos_eval_reply with "[ECHO] #N <timestamp_us>" format.
+Subscribes to /qos_eval and replies on /qos_eval_reply with
+"[ECHO] <request>", keeping the board's "#<sequence> T:<tx_us>" unchanged.
+
+QOS_REPLY_RELIABILITY selects RELIABLE (default) or BEST_EFFORT; use the
+same mode as the board firmware (MROS2_QOS_MODE).
 """
 
 import os
@@ -41,29 +44,35 @@ class EchoReplyNode(Node):
             ) from exc
 
         # Use one mode for both directions so endpoint compatibility is explicit.
-        sub_qos = QoSProfile(
+        common = dict(
             history=HistoryPolicy.KEEP_LAST,
             depth=5,
             reliability=reliability,
             durability=DurabilityPolicy.VOLATILE,
         )
+        sub_timing = {}
+        pub_timing = {}
+        if reliability == ReliabilityPolicy.RELIABLE:
+            # Like the board, finite timing policies are used only in the
+            # Reliable mode. The board offers a 100 ms deadline on /qos_eval
+            # and requests 100 ms on /qos_eval_reply; matching both shows the
+            # deadline is advertised as 100 ms.
+            deadline = Duration(seconds=0, nanoseconds=100_000_000)
+            sub_timing = dict(deadline=deadline)
+            pub_timing = dict(
+                deadline=deadline,
+                lifespan=Duration(seconds=2),
+                # The board's reply reader requests an AUTOMATIC lease of
+                # 3000 ms. A writer that offers no lease (infinite) does not
+                # match it.
+                liveliness=LivelinessPolicy.AUTOMATIC,
+                liveliness_lease_duration=Duration(seconds=1),
+            )
         self.sub = self.create_subscription(
-            String, '/qos_eval', self.callback, sub_qos)
-
-        # Publish echo reply with the ESP32 reply subscriber QoS.
-        pub_qos = QoSProfile(
-            history=HistoryPolicy.KEEP_LAST,
-            depth=5,
-            reliability=reliability,
-            durability=DurabilityPolicy.VOLATILE,
-            deadline=Duration(seconds=0, nanoseconds=23_283_064),
-            lifespan=Duration(seconds=2),
-            # The board's reply reader requests an AUTOMATIC lease of 3000 ms.
-            # A writer that offers no lease (infinite) does not match it.
-            liveliness=LivelinessPolicy.AUTOMATIC,
-            liveliness_lease_duration=Duration(seconds=1),
-        )
-        self.pub = self.create_publisher(String, '/qos_eval_reply', pub_qos)
+            String, '/qos_eval', self.callback,
+            QoSProfile(**common, **sub_timing))
+        self.pub = self.create_publisher(
+            String, '/qos_eval_reply', QoSProfile(**common, **pub_timing))
 
         self.count = 0
         self.get_logger().info(
@@ -71,9 +80,10 @@ class EchoReplyNode(Node):
             f'reply={reliability_label}')
 
     def callback(self, msg):
-        # Echo back the original message content (ESP32 measures RTT internally)
+        # Keep the request unchanged: the board reads its own sequence number
+        # and send time from it to find losses, duplicates and the RTT.
         reply = String()
-        reply.data = f'[ECHO] #{self.count} {msg.data}'
+        reply.data = f'[ECHO] {msg.data}'
         self.pub.publish(reply)
         self.count += 1
 
