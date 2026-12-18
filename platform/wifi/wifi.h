@@ -7,9 +7,27 @@
 
 #include "esp_wifi_types.h"
 
-#define ESP_WIFI_SSID "SSID"
-#define ESP_WIFI_PASS "PASS"
-#define ESP_MAXIMUM_RETRY 3
+#if defined(__has_include)
+#if __has_include("wifi_secrets.h")
+#include "wifi_secrets.h"
+#endif
+#endif
+
+#ifndef ESP_WIFI_SSID
+#define ESP_WIFI_SSID "YOUR_WIFI_SSID"
+#endif
+
+#ifndef ESP_WIFI_PASS
+#define ESP_WIFI_PASS "YOUR_WIFI_PASSWORD"
+#endif
+
+#ifndef MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS
+#define MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS 180000
+#endif
+// Weakest auth mode the STA will associate with. WPA2_PSK is the Espressif
+// station default: it accepts WPA2, WPA/WPA2-mixed, WPA3, and WPA2/WPA3
+// transition APs while still rejecting open/WEP/WPA1. Do not raise this to
+// WPA2_WPA3_PSK: that value refuses plain WPA2 and even pure WPA3 networks.
 #define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA2_PSK
 
 #define WIFI_CONNECTED_BIT BIT0

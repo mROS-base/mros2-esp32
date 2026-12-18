@@ -27,6 +27,35 @@ Author: i11 - Embedded Software, RWTH Aachen University
 
 #include "rtps/common/types.h"
 
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#endif
+
+#ifndef MROS2_RTPS_HISTORY_CAPACITY
+#define MROS2_RTPS_HISTORY_CAPACITY 10
+#endif
+
+#ifndef MROS2_RTPS_STATELESS_HISTORY_CAPACITY
+#define MROS2_RTPS_STATELESS_HISTORY_CAPACITY MROS2_RTPS_HISTORY_CAPACITY
+#endif
+
+#ifndef MROS2_RTPS_HEARTBEAT_PERIOD_MS
+#define MROS2_RTPS_HEARTBEAT_PERIOD_MS 4000
+#endif
+
+#ifndef MROS2_QOS_MONITOR_PERIOD_MS
+#define MROS2_QOS_MONITOR_PERIOD_MS 10
+#endif
+
+#ifndef MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK
+#define MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK 0
+#endif
+
+#if MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK != 0 && \
+    MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK != 1
+#error "MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK must be 0 or 1"
+#endif
+
 namespace rtps
 {
 
@@ -48,8 +77,43 @@ const GuidPrefix_t BASE_GUID_PREFIX{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12};
 const uint8_t DOMAIN_ID = 0; // 230 possible with UDP
 const uint8_t NUM_STATELESS_WRITERS = 4;
 const uint8_t NUM_STATELESS_READERS = 4;
-const uint8_t NUM_STATEFUL_READERS = 8;
-const uint8_t NUM_STATEFUL_WRITERS = 8;
+// Static-peer discovery (embeddedRTPS: rtps/discovery/StaticPeerDiscovery.h)
+// reaches one configured ROS 2 host by unicast, for networks that drop UDP
+// multicast. It is on only when platform/rtps/config_local.h exists and names
+// that host, as REMOTE_PARTICIPANT_IP; without the file this is a plain
+// multicast deployment and no packet goes to a fixed address.
+// The file holds one line, for example
+//   const std::array<uint8_t, 4> REMOTE_PARTICIPANT_IP{192, 168, 1, 20};
+#if defined(__has_include)
+#if __has_include("config_local.h")
+#include "config_local.h"
+#ifndef RTPS_STATIC_PEER_DISCOVERY
+#define RTPS_STATIC_PEER_DISCOVERY 1
+#endif
+#endif
+#endif
+#ifndef RTPS_STATIC_PEER_DISCOVERY
+#define RTPS_STATIC_PEER_DISCOVERY 0
+// Unused without static-peer discovery.
+const std::array<uint8_t, 4> REMOTE_PARTICIPANT_IP{192, 168, 0, 2};
+#endif
+// Ports of the configured remote participant, for domain 0 and its first
+// participant (participantId 0), as DDSI-RTPS 9.6.1.1 assigns them with the
+// default PB 7400, DG 250, PG 2, d0 0, d1 10, d3 11:
+//   SPDP (metatraffic multicast) 7400 = PB + DG * domain + d0
+//   SEDP (metatraffic unicast)   7410 = PB + DG * domain + d1 + PG * id
+//   user data (unicast)          7411 = PB + DG * domain + d3 + PG * id
+// Fast DDS binds 7400 on all addresses with address reuse, so it also takes
+// the unicast SPDP announcement the board sends when the network drops
+// multicast. With several host processes on the same port, Linux hands a
+// unicast datagram to only one of them; participants other than the first
+// are then discovered only through their own announcements.
+const uint16_t REMOTE_SPDP_PORT = 7400;
+const uint16_t REMOTE_SEDP_PORT = 7410;
+const uint16_t REMOTE_USER_DATA_PORT = 7411;
+
+const uint8_t NUM_STATEFUL_READERS = 9; // 3 built-in + 6 user
+const uint8_t NUM_STATEFUL_WRITERS = 9; // 3 built-in + 6 user
 const uint8_t MAX_NUM_PARTICIPANTS = 1;
 const uint8_t NUM_WRITERS_PER_PARTICIPANT = 16;
 const uint8_t NUM_READERS_PER_PARTICIPANT = 16;
@@ -61,8 +125,16 @@ const uint8_t MAX_NUM_UNMATCHED_REMOTE_READERS = 15;
 
 const uint8_t MAX_NUM_READER_CALLBACKS = 5;
 
-const uint8_t HISTORY_SIZE_STATELESS = 2;
-const uint8_t HISTORY_SIZE_STATEFUL = 10;
+static_assert(MROS2_RTPS_STATELESS_HISTORY_CAPACITY > 0 &&
+                  MROS2_RTPS_STATELESS_HISTORY_CAPACITY <= 255,
+              "MROS2_RTPS_STATELESS_HISTORY_CAPACITY must fit uint8_t");
+const uint8_t HISTORY_SIZE_STATELESS =
+    static_cast<uint8_t>(MROS2_RTPS_STATELESS_HISTORY_CAPACITY);
+static_assert(MROS2_RTPS_HISTORY_CAPACITY > 0 &&
+                  MROS2_RTPS_HISTORY_CAPACITY <= 255,
+              "MROS2_RTPS_HISTORY_CAPACITY must fit uint8_t");
+const uint8_t HISTORY_SIZE_STATEFUL =
+    static_cast<uint8_t>(MROS2_RTPS_HISTORY_CAPACITY);
 
 const uint8_t MAX_TYPENAME_LENGTH = 40;
 const uint8_t MAX_TOPICNAME_LENGTH = 40;
@@ -72,7 +144,26 @@ const int THREAD_POOL_WRITER_STACKSIZE = 4096; // byte
 const int THREAD_POOL_READER_STACKSIZE = 4096; // byte
 const uint16_t SPDP_WRITER_STACKSIZE = 4096;   // byte
 
-const uint16_t SF_WRITER_HB_PERIOD_MS = 4000;
+static_assert(MROS2_RTPS_HEARTBEAT_PERIOD_MS > 0 &&
+                  MROS2_RTPS_HEARTBEAT_PERIOD_MS <= 65535,
+              "MROS2_RTPS_HEARTBEAT_PERIOD_MS must fit uint16_t");
+const uint16_t SF_WRITER_HB_PERIOD_MS =
+    static_cast<uint16_t>(MROS2_RTPS_HEARTBEAT_PERIOD_MS);
+static_assert(MROS2_QOS_MONITOR_PERIOD_MS > 0 &&
+                  MROS2_QOS_MONITOR_PERIOD_MS <= 1000,
+              "MROS2_QOS_MONITOR_PERIOD_MS must fit the supported range");
+const uint16_t QOS_MONITOR_PERIOD_MS =
+    static_cast<uint16_t>(MROS2_QOS_MONITOR_PERIOD_MS);
+#ifdef ESP_PLATFORM
+const uint16_t QOS_MONITOR_EFFECTIVE_PERIOD_MS = static_cast<uint16_t>(
+    ((MROS2_QOS_MONITOR_PERIOD_MS + portTICK_PERIOD_MS - 1) /
+     portTICK_PERIOD_MS) *
+    portTICK_PERIOD_MS);
+static_assert(QOS_MONITOR_EFFECTIVE_PERIOD_MS >= QOS_MONITOR_PERIOD_MS,
+              "QoS monitor period must not be shortened by tick conversion");
+static_assert(QOS_MONITOR_EFFECTIVE_PERIOD_MS % portTICK_PERIOD_MS == 0,
+              "QoS monitor period must align to a scheduler tick");
+#endif
 const uint16_t SPDP_RESEND_PERIOD_MS = 1000;
 const uint8_t SPDP_CYCLECOUNT_HEARTBEAT =
     2; // skip x SPDP rounds before checking liveliness
@@ -80,9 +171,12 @@ const uint8_t SPDP_WRITER_PRIO = 24;
 const uint8_t SPDP_MAX_NUMBER_FOUND_PARTICIPANTS = 5;
 const uint8_t SPDP_MAX_NUM_LOCATORS = 5;
 const Duration_t SPDP_DEFAULT_REMOTE_LEASE_DURATION = {
-    100, 0
-}; // Default lease duration for remote participants, usually
-// overwritten by remote info
+    12, 0
+}; // Doubles as (a) the lease duration THIS node announces in its SPDP
+// DATA(p) (see SPDPAgent) and (b) the fallback for remotes that omit one.
+// Keep it short-but-safe: 12 s = 12 announcements at SPDP_RESEND_PERIOD_MS
+// = 1000, so peers drop a rebooted node's ghost within ~12 s instead of
+// holding stale reliable-stream state for 100 s.
 const Duration_t SPDP_MAX_REMOTE_LEASE_DURATION = {
     180,
     0
@@ -97,6 +191,20 @@ const int THREAD_POOL_NUM_READERS = 1;
 const int THREAD_POOL_WRITER_PRIO = 24;
 const int THREAD_POOL_READER_PRIO = 24;
 const int THREAD_POOL_WORKLOAD_QUEUE_LENGTH = 20;
+// ThreadSafeCircularBuffer exposes exactly its SIZE template capacity (it
+// owns one additional sentinel slot internally). Reserve one coalesced retry
+// for every local Writer, with no unexplained spare application slot.
+const int THREAD_POOL_RETRY_QUEUE_LENGTH =
+    NUM_STATEFUL_WRITERS + NUM_STATELESS_WRITERS;
+static_assert(
+    THREAD_POOL_RETRY_QUEUE_LENGTH ==
+        NUM_STATEFUL_WRITERS + NUM_STATELESS_WRITERS,
+    "retry queue must hold one claim for every configured Writer");
+// DATA with ENTITYID_UNKNOWN does not carry a topic name. Keep speculative
+// no-SEDP routing disabled by default; enable only for a controlled legacy
+// setup with exactly one user Reader.
+constexpr bool ALLOW_UNMATCHED_USER_READER_FALLBACK =
+    MROS2_ALLOW_UNMATCHED_USER_READER_FALLBACK == 1;
 
 constexpr int OVERALL_HEAP_SIZE =
     THREAD_POOL_NUM_WRITERS * THREAD_POOL_WRITER_STACKSIZE +
