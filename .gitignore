@@ -70,10 +70,6 @@ docs/**/*.pdf
 /upstream_bench/mros2-esp32/
 /microros_bench/agent_toolchain/
 /microros_bench/micro_ros_espidf_component/
-/microros_bench/telemetry_compare/build*/
-/microros_bench/telemetry_compare/sdkconfig
-/microros_bench/telemetry_compare/dependencies.lock
-/microros_bench/telemetry_compare/sdkconfig.defaults.local
 
 # Local presentation directories
 /archive/presentation/
