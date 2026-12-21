@@ -4,7 +4,7 @@
  * using only publish() results and the RTPS writer/reader counters:
  * 1. Reliability (RELIABLE or BEST_EFFORT) + VOLATILE + KEEP_LAST(5)
  * 2. Deadline missed on the RTPS writer and reader (Reliable only)
- * 3. Lifespan on the reply reader (Reliable only)
+ * 3. Lifespan set on the reply reader (Reliable only; not checked here)
  * 4. Liveliness lease state (Reliable only)
  * 5. KEEP_LAST history under a publish burst, and rejection at max_bytes
  * 6. Bidirectional communication (ESP32 <-> ROS 2)
@@ -154,7 +154,6 @@ struct PerfStats {
   uint32_t rx_malformed_count = 0;
   uint32_t rx_pre_measurement_count = 0;
   uint32_t rx_tracker_overflow_count = 0;
-  uint32_t rx_expired_count = 0;
   uint32_t min_latency_us = 0xFFFFFFFF;
   uint32_t max_latency_us = 0;
   uint64_t total_latency_us = 0;
@@ -273,7 +272,6 @@ void subscription_callback(std_msgs::msg::String *msg)
   uint64_t tx_us = 0;
   const bool parsed = parse_reply(msg->data.c_str(), &sequence, &tx_us);
   uint32_t rtt_us = 0;
-  bool expired = false;
 
   {
     std::lock_guard<std::mutex> lock(perf_mutex);
@@ -297,18 +295,11 @@ void subscription_callback(std_msgs::msg::String *msg)
     } else if (measuring) {
       perf.rx_unique_count++;
       rtt_us = record_latency_locked(now, tx_us);
-      // A reply older than the lifespan should have been dropped by RTPS.
-      expired = rtt_us > kLifespanMs * 1000;
-      if (expired) perf.rx_expired_count++;
     }
   }
 
   if (rtt_us > 0) {
     MROS2_INFO("RTT_SAMPLE seq=%u rtt_us=%u", sequence, rtt_us);
-  }
-  if (expired) {
-    MROS2_WARN("[Lifespan] reply #%u arrived after %u ms (lifespan %u ms)",
-               sequence, rtt_us / 1000, kLifespanMs);
   }
   const uint32_t replies = ++reply_count;
   if (replies <= 3 || replies % 10 == 0) {
@@ -341,7 +332,9 @@ static void publish_phase(PhaseTx &stats, const char *tag, int count,
 {
   for (int i = 0; i < count; i++) {
     uint64_t tx_us = 0;
-    stats.record(publish_tagged(tag, &tx_us), tx_us);
+    // Two statements: tx_us must be read after publish_tagged() sets it.
+    const bool published = publish_tagged(tag, &tx_us);
+    stats.record(published, tx_us);
     delay_ms(interval_ms);
   }
 }
@@ -417,7 +410,8 @@ static bool history_phase(PhaseTx &stats)
   uint32_t max_bytes = 0;
   for (int i = 0; i < 40; i++) {
     uint64_t tx_us = 0;
-    stats.record(publish_tagged("[RESOURCE]", &tx_us), tx_us);
+    const bool published = publish_tagged("[RESOURCE]", &tx_us);
+    stats.record(published, tx_us);
     const uint32_t count = mros2::publisher_history_count();
     const uint32_t bytes = mros2::publisher_history_bytes();
     if (count > max_count) max_count = count;
@@ -483,7 +477,7 @@ static bool resource_limit_phase()
 
 static void report_results(const PerfStats &s, const PhaseTx &baseline,
                            const PhaseTx &resume, const PhaseTx &burst,
-                           uint32_t failures)
+                           uint32_t failures, uint32_t warnings)
 {
   MROS2_INFO("\n============================================");
   MROS2_INFO("  DEEP VERIFICATION RESULTS (%s)", kExperimentReliabilityName);
@@ -523,7 +517,6 @@ static void report_results(const PerfStats &s, const PhaseTx &baseline,
   MROS2_INFO("  RX malformed replies: %u", s.rx_malformed_count);
   MROS2_INFO("  RX pre-measurement replies: %u", s.rx_pre_measurement_count);
   MROS2_INFO("  RX sequence tracker overflow: %u", s.rx_tracker_overflow_count);
-  MROS2_INFO("  RX replies older than lifespan: %u", s.rx_expired_count);
   if (s.latency_samples > 0) {
     MROS2_INFO("  Latency (round-trip):");
     MROS2_INFO("    Min: %u us", s.min_latency_us);
@@ -535,8 +528,8 @@ static void report_results(const PerfStats &s, const PhaseTx &baseline,
     MROS2_INFO("  Latency: no echo replies received");
   }
   MROS2_INFO("Memory: %u bytes free", esp_get_free_heap_size());
-  MROS2_INFO("QOS_EVAL mode=%s failures=%u", kExperimentReliabilityName,
-             failures);
+  MROS2_INFO("QOS_EVAL mode=%s failures=%u warnings=%u",
+             kExperimentReliabilityName, failures, warnings);
   MROS2_INFO("============================================");
 }
 
@@ -555,6 +548,7 @@ static void verify_thread_main(void *)
   PhaseTx resume("Phase B resume");
   PhaseTx burst("Phase D burst");
   uint32_t failures = 0;
+  uint32_t warnings = 0;
 
   MROS2_INFO("\n=== Phase A: Baseline (20 msgs @ 100ms) ===");
   publish_phase(baseline, "[BASELINE]", 20, 100);
@@ -569,9 +563,20 @@ static void verify_thread_main(void *)
   MROS2_INFO("  Waiting for ROS2 echo replies...");
   delay_ms(7000);
   const PerfStats snapshot = stop_measurement();
+  // The warm-up confirmed the echo path, so no reply at all during the
+  // measurement means the path broke. It is counted as a warning, so it shows
+  // in the result line; Reliable also counts it as a failure, while Best
+  // Effort may lose some replies.
+  if (snapshot.rx_unique_count == 0) {
+    MROS2_WARN("  No echo replies received during the measurement");
+    warnings++;
+    if (kExperimentReliability == rtps::ReliabilityKind_t::RELIABLE) {
+      failures++;
+    }
+  }
   // After the snapshot: its large samples are not part of the measurement.
   if (!resource_limit_phase()) failures++;
-  report_results(snapshot, baseline, resume, burst, failures);
+  report_results(snapshot, baseline, resume, burst, failures, warnings);
 
   MROS2_INFO("=== Receive Path Statistics ===");
   mros2::printRxStats();
