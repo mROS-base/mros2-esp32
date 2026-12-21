@@ -29,6 +29,8 @@ Please also check [mros2 repository](https://github.com/mROS-base/mros2) for mor
 - Network setting
   - Make sure both the device and the host are connected to the same network.
   - IP address needs to be assigned to the device by DHCP. We have not confirmed the operation using static IP setting yet. So you may not un-comment the `#define STATIC_IP` line in `platform/wifi/wifi.h`.
+  - The device reconnects automatically when Wi-Fi drops, but mROS 2 keeps the IP address it got at startup. If DHCP assigns a different address after a reconnect, restart the device (a DHCP reservation for the device avoids this).
+  - If no IP address is obtained within `MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS` (180 s by default, in `platform/wifi/wifi.h`), `mros2_platform_network_connect()` fails.
   - Please prepare the Wi-Fi router that provides 2.4 GHz band.
     - Most of ESP32 only support 2.4 GHz.
     - Note that you need to set up a dedicated SSID at 2.4 GHz. If the SSID has a band steering setting (that shares 2.4 GHz and 5 GHz), the communication of ESP32 may be disconnected during the operation.

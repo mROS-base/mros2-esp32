@@ -21,15 +21,22 @@
 static EventGroupHandle_t s_wifi_event_group;
 static const char *TAG = "wifi station";
 static int s_retry_num = 0;
+static TickType_t s_initial_connect_started_at = 0;
+/* Set once the first IP is obtained; from then on, reconnect forever. */
+static bool s_connected_once = false;
+/* Set by wifi_init_sta() when the initial connection times out. A late
+ * GOT_IP event must not turn that failure into a success. */
+static volatile bool s_startup_failed = false;
 
 /* keep IP address obtained in event_handler */
-static uint32_t mros2_ip_addr;
+static volatile uint32_t mros2_ip_addr;
 
 static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data)
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START)
     {
+        s_initial_connect_started_at = xTaskGetTickCount();
         esp_wifi_connect();
     }
 #ifdef STATIC_IP
@@ -55,27 +62,64 @@ static void event_handler(void *arg, esp_event_base_t event_base,
 #endif
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED)
     {
-        if (s_retry_num < ESP_MAXIMUM_RETRY)
+        wifi_event_sta_disconnected_t *event = (wifi_event_sta_disconnected_t *)event_data;
+        TickType_t elapsed_ticks =
+            xTaskGetTickCount() - s_initial_connect_started_at;
+        uint32_t elapsed_ms = (uint32_t)pdTICKS_TO_MS(elapsed_ticks);
+        if (s_connected_once)
+        {
+            /* An established link must self-heal: without this the node goes
+             * permanently dark after any AP hiccup (observed on hardware:
+             * the board stopped answering ARP and sending SPDP after idling).
+             * Each attempt ends in a new disconnect event only after the
+             * driver's scan and association attempt fail, which takes
+             * seconds, so this does not spin. */
+            ESP_LOGW(TAG, "wifi disconnected (reason=%d), reconnecting...", event->reason);
+            esp_wifi_connect();
+        }
+        else if (elapsed_ms < MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS)
         {
             esp_wifi_connect();
             s_retry_num++;
-            ESP_LOGI(TAG, "retry to connect to the AP");
+            ESP_LOGW(TAG,
+                     "initial wifi connect retry %d (reason=%d, elapsed=%lu ms, timeout=%d ms)",
+                     s_retry_num, event->reason, (unsigned long)elapsed_ms,
+                     MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS);
         }
         else
         {
+            /* Bound startup recovery so wrong credentials or an unavailable AP
+             * still fail closed instead of blocking the application forever. */
             xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+            ESP_LOGE(TAG,
+                     "initial wifi connect timed out after %lu ms and %d retries (reason=%d)",
+                     (unsigned long)elapsed_ms, s_retry_num, event->reason);
         }
-        ESP_LOGI(TAG, "connect to the AP fail");
     }
     else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP)
     {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         ESP_LOGI(TAG, "got ip:" IPSTR, IP2STR(&event->ip_info.ip));
+        if (s_startup_failed)
+        {
+            return;
+        }
         s_retry_num = 0;
-        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
-        
-        /* keep IP address obtained in event_handler */
+        if (s_connected_once)
+        {
+            /* RTPS copies the address once at startup and builds its locators
+             * from it, so reconnection assumes DHCP gives back the same
+             * address. A different one needs a restart of the node. */
+            if (event->ip_info.ip.addr != mros2_ip_addr)
+            {
+                ESP_LOGW(TAG, "IP address changed after reconnect; RTPS still uses the old one, restart the node");
+            }
+            return;
+        }
+        /* Store the address before WIFI_CONNECTED_BIT wakes the waiting task. */
         mros2_ip_addr = event->ip_info.ip.addr;
+        s_connected_once = true;
+        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
     }
 }
 
@@ -116,31 +160,45 @@ void wifi_init_sta(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    /* Disable modem power save. The default WIFI_PS_MIN_MODEM sleeps between
+     * DTIM beacons, which for this always-on DDS node caused multi-hundred-ms
+     * RTT spikes, dropped unicast (ping loss), and eventual disassociation
+     * while idle. This node is USB-powered; reliability and latency win. */
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+
+    ESP_LOGI(TAG, "initial connect timeout: %d ms",
+             MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS);
     ESP_LOGI(TAG, "wifi_init_sta finished.");
 
-    /* Waiting until either the connection is established (WIFI_CONNECTED_BIT) or connection failed for the maximum
-     * number of re-tries (WIFI_FAIL_BIT). The bits are set by event_handler() (see above) */
+    /* Wait until an IP address is obtained or the startup timeout expires.
+     * The timeout also covers the DHCP wait, so an association without a
+     * DHCP reply still ends as a failure. */
     EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
                                            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
                                            pdFALSE,
                                            pdFALSE,
-                                           portMAX_DELAY);
+                                           pdMS_TO_TICKS(MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS));
 
-    /* xEventGroupWaitBits() returns the bits before the call returned, hence we can test which event actually
-     * happened. */
+    /* xEventGroupWaitBits() returns the event bits that completed the wait. */
     if (bits & WIFI_CONNECTED_BIT)
     {
-        ESP_LOGI(TAG, "connected to ap SSID:%s password:%s",
-                 ESP_WIFI_SSID, ESP_WIFI_PASS);
+        ESP_LOGI(TAG, "connected to ap SSID:%s", ESP_WIFI_SSID);
+        return;
     }
-    else if (bits & WIFI_FAIL_BIT)
+
+    /* Fail closed: stop Wi-Fi so a late connection cannot continue startup,
+     * and report no address so mros2_platform_network_connect() fails. */
+    s_startup_failed = true;
+    esp_wifi_stop();
+    mros2_ip_addr = 0;
+    if (bits & WIFI_FAIL_BIT)
     {
-        ESP_LOGI(TAG, "Failed to connect to SSID:%s, password:%s",
-                 ESP_WIFI_SSID, ESP_WIFI_PASS);
+        ESP_LOGE(TAG, "Failed to connect to SSID:%s", ESP_WIFI_SSID);
     }
     else
     {
-        ESP_LOGE(TAG, "UNEXPECTED EVENT");
+        ESP_LOGE(TAG, "no IP address within %d ms (SSID:%s)",
+                 MROS2_WIFI_INITIAL_CONNECT_TIMEOUT_MS, ESP_WIFI_SSID);
     }
 }
 
@@ -160,5 +218,5 @@ void init_wifi(void)
 
 uint32_t get_mros2_ip_addr(void)
 {
-    return mros2_ip_addr;
+    return s_startup_failed ? 0 : mros2_ip_addr;
 }

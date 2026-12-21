@@ -9,3 +9,7 @@ sdkconfig
 ## during the build step. So you do not have to care
 ## about this file.
 platform/templates.hpp
+
+# Local Wi-Fi credentials and static-peer settings
+platform/wifi/wifi_secrets.h
+platform/rtps/config_local.h
