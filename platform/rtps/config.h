@@ -43,6 +43,15 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #define MROS2_RTPS_HEARTBEAT_PERIOD_MS 4000
 #endif
 
+// Bytes for the DDS name of a message type, with the terminating NUL. The
+// longest one found in common ROS 2 packages, Autoware included, needs 73.
+// For a longer one, set it in the
+// CMakeLists.txt of the app, between include(...project.cmake) and project():
+//   idf_build_set_property(COMPILE_DEFINITIONS "MROS2_MAX_TYPENAME_LENGTH=100" APPEND)
+#ifndef MROS2_MAX_TYPENAME_LENGTH
+#define MROS2_MAX_TYPENAME_LENGTH 80
+#endif
+
 #ifndef MROS2_QOS_MONITOR_PERIOD_MS
 #define MROS2_QOS_MONITOR_PERIOD_MS 10
 #endif
@@ -136,7 +145,10 @@ static_assert(MROS2_RTPS_HISTORY_CAPACITY > 0 &&
 const uint8_t HISTORY_SIZE_STATEFUL =
     static_cast<uint8_t>(MROS2_RTPS_HISTORY_CAPACITY);
 
-const uint8_t MAX_TYPENAME_LENGTH = 40;
+static_assert(MROS2_MAX_TYPENAME_LENGTH > 0 && MROS2_MAX_TYPENAME_LENGTH <= 255,
+              "MROS2_MAX_TYPENAME_LENGTH must fit uint8_t");
+const uint8_t MAX_TYPENAME_LENGTH =
+    static_cast<uint8_t>(MROS2_MAX_TYPENAME_LENGTH);
 const uint8_t MAX_TOPICNAME_LENGTH = 40;
 
 const int HEARTBEAT_STACKSIZE = 4096;          // byte
