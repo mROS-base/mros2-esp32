@@ -106,20 +106,26 @@ const uint8_t NUM_STATELESS_READERS = 4;
 // Unused without static-peer discovery.
 const std::array<uint8_t, 4> REMOTE_PARTICIPANT_IP{192, 168, 0, 2};
 #endif
-// Ports of the configured remote participant, for domain 0 and its first
-// participant (participantId 0), as DDSI-RTPS 9.6.1.1 assigns them with the
-// default PB 7400, DG 250, PG 2, d0 0, d1 10, d3 11:
-//   SPDP (metatraffic multicast) 7400 = PB + DG * domain + d0
-//   SEDP (metatraffic unicast)   7410 = PB + DG * domain + d1 + PG * id
-//   user data (unicast)          7411 = PB + DG * domain + d3 + PG * id
-// Fast DDS binds 7400 on all addresses with address reuse, so it also takes
-// the unicast SPDP announcement the board sends when the network drops
+// Ports of the configured remote participant, in DOMAIN_ID and as its first
+// participant (participantId 0), as DDSI-RTPS 2.3 9.6.1 (9.6.2 in 2.5)
+// assigns them with the default PB 7400, DG 250, PG 2, d0 0, d1 10, d3 11:
+//   https://www.omg.org/spec/DDSI-RTPS/2.3/PDF
+//   https://fast-dds.docs.eprosima.com/en/latest/fastdds/transport/listening_locators.html
+//   SPDP (metatraffic multicast) PB + DG * domain + d0       (7400 in domain 0)
+//   SEDP (metatraffic unicast)   PB + DG * domain + d1 + PG * id   (7410)
+//   user data (unicast)          PB + DG * domain + d3 + PG * id   (7411)
+// Fast DDS binds the SPDP port on all addresses with address reuse, so it also
+// takes the unicast SPDP announcement the board sends when the network drops
 // multicast. With several host processes on the same port, Linux hands a
 // unicast datagram to only one of them; participants other than the first
 // are then discovered only through their own announcements.
-const uint16_t REMOTE_SPDP_PORT = 7400;
-const uint16_t REMOTE_SEDP_PORT = 7410;
-const uint16_t REMOTE_USER_DATA_PORT = 7411;
+const uint16_t REMOTE_PORT_BASE = 7400 + 250 * DOMAIN_ID;
+const uint8_t REMOTE_PARTICIPANT_ID = 0;
+const uint16_t REMOTE_SPDP_PORT = REMOTE_PORT_BASE + 0;
+const uint16_t REMOTE_SEDP_PORT =
+    REMOTE_PORT_BASE + 10 + 2 * REMOTE_PARTICIPANT_ID;
+const uint16_t REMOTE_USER_DATA_PORT =
+    REMOTE_PORT_BASE + 11 + 2 * REMOTE_PARTICIPANT_ID;
 
 const uint8_t NUM_STATEFUL_READERS = 9; // 3 built-in + 6 user
 const uint8_t NUM_STATEFUL_WRITERS = 9; // 3 built-in + 6 user
