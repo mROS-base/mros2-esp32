@@ -107,8 +107,10 @@ const uint8_t NUM_STATELESS_READERS = 4;
 const std::array<uint8_t, 4> REMOTE_PARTICIPANT_IP{192, 168, 0, 2};
 #endif
 // Ports of the configured remote participant, in DOMAIN_ID and as its first
-// participant (participantId 0), as DDSI-RTPS 9.6.1.1 assigns them with the
-// default PB 7400, DG 250, PG 2, d0 0, d1 10, d3 11:
+// participant (participantId 0), as DDSI-RTPS 2.3 9.6.1 (9.6.2 in 2.5)
+// assigns them with the default PB 7400, DG 250, PG 2, d0 0, d1 10, d3 11:
+//   https://www.omg.org/spec/DDSI-RTPS/2.3/PDF
+//   https://fast-dds.docs.eprosima.com/en/latest/fastdds/transport/listening_locators.html
 //   SPDP (metatraffic multicast) PB + DG * domain + d0       (7400 in domain 0)
 //   SEDP (metatraffic unicast)   PB + DG * domain + d1 + PG * id   (7410)
 //   user data (unicast)          PB + DG * domain + d3 + PG * id   (7411)
