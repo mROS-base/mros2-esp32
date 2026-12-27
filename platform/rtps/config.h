@@ -126,8 +126,10 @@ const uint8_t NUM_STATEFUL_WRITERS = 9; // 3 built-in + 6 user
 const uint8_t MAX_NUM_PARTICIPANTS = 1;
 const uint8_t NUM_WRITERS_PER_PARTICIPANT = 16;
 const uint8_t NUM_READERS_PER_PARTICIPANT = 16;
-const uint8_t NUM_WRITER_PROXIES_PER_READER = 6;
-const uint8_t NUM_READER_PROXIES_PER_WRITER = 6;
+// Also the built-in SEDP endpoints' limit: they need one proxy per remote
+// participant (see the static_assert after SPDP_MAX_NUMBER_FOUND_PARTICIPANTS).
+const uint8_t NUM_WRITER_PROXIES_PER_READER = 10;
+const uint8_t NUM_READER_PROXIES_PER_WRITER = 10;
 
 const uint8_t MAX_NUM_UNMATCHED_REMOTE_WRITERS = 15;
 const uint8_t MAX_NUM_UNMATCHED_REMOTE_READERS = 15;
@@ -180,8 +182,20 @@ const uint16_t SPDP_RESEND_PERIOD_MS = 1000;
 const uint8_t SPDP_CYCLECOUNT_HEARTBEAT =
     2; // skip x SPDP rounds before checking liveliness
 const uint8_t SPDP_WRITER_PRIO = 24;
-const uint8_t SPDP_MAX_NUMBER_FOUND_PARTICIPANTS = 5;
+// Every ROS 2 process is a participant: each node, each ros2 CLI command and
+// the ros2 daemon. With 5, the board stopped matching a host publisher once two
+// unrelated nodes shared its domain.
+const uint8_t SPDP_MAX_NUMBER_FOUND_PARTICIPANTS = 10;
 const uint8_t SPDP_MAX_NUM_LOCATORS = 5;
+// The built-in SEDP Readers and Writers hold one proxy per remote participant.
+// With fewer proxies than participants, a participant beyond them is kept but
+// its endpoints are never received, and nothing reports it.
+static_assert(NUM_WRITER_PROXIES_PER_READER >=
+                      SPDP_MAX_NUMBER_FOUND_PARTICIPANTS &&
+                  NUM_READER_PROXIES_PER_WRITER >=
+                      SPDP_MAX_NUMBER_FOUND_PARTICIPANTS,
+              "built-in SEDP endpoints need a proxy for every remote "
+              "participant SPDP keeps");
 const Duration_t SPDP_DEFAULT_REMOTE_LEASE_DURATION = {
     12, 0
 }; // Doubles as (a) the lease duration THIS node announces in its SPDP
