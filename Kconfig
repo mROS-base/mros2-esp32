@@ -1,0 +1,14 @@
+menu "mros2-esp32"
+
+    # Always on, no prompt: it only forces the lwIP options mros2-esp32 needs,
+    # whatever sdkconfig the application starts from.
+    config MROS2_ESP32_LWIP_OPTIONS
+        bool
+        default y
+        select LWIP_TCPIP_CORE_LOCKING
+        help
+            embeddedRTPS calls the lwIP raw API from several tasks and guards
+            each call with the tcpip core lock (cmsis-esp32/lwip.c). That lock
+            exists only with LWIP_TCPIP_CORE_LOCKING.
+
+endmenu
